@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pixel Drift — 2D Platformer</title>
+<style>
+  :root{
+    --bg-top:#1b2440;
+    --bg-bot:#0c1022;
+    --accent:#ffd23f;
+    --accent2:#ff6b6b;
+    --platform:#3ddc97;
+    --ink:#eef1ff;
+    --panel:#11162b;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0;
+    height:100%;
+    background:linear-gradient(180deg,var(--bg-top),var(--bg-bot));
+    color:var(--ink);
+    font-family:'Trebuchet MS',Verdana,sans-serif;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    overflow:hidden;
+  }
+  h1{
+    margin:14px 0 4px;
+    font-size:22px;
+    letter-spacing:.06em;
+    color:var(--accent);
+    text-shadow:0 2px 0 rgba(0,0,0,.4);
+  }
+  #hud{
+    display:flex;
+    gap:20px;
+    font-size:14px;
+    margin-bottom:8px;
+    color:var(--ink);
+  }
+  #hud span{color:var(--accent);font-weight:bold;}
+  canvas{
+    background:linear-gradient(180deg,#2a3a6b,#16203f);
+    border:3px solid var(--panel);
+    border-radius:8px;
+    box-shadow:0 8px 30px rgba(0,0,0,.5);
+    display:block;
+  }
+  #hint{
+    margin-top:10px;
+    font-size:12px;
+    color:#8d96c2;
+    text-align:center;
+  }
+  #overlay{
+    position:fixed;
+    inset:0;
+    background:rgba(8,10,20,0.85);
+    display:none;
+    align-items:center;
+    justify-content:center;
+    flex-direction:column;
+    z-index:10;
+  }
+  #overlay.show{display:flex;}
+  #overlay h2{
+    font-size:32px;
+    color:var(--accent);
+    margin-bottom:8px;
+  }
+  #overlay p{color:#cfd4ee;margin-bottom:18px;}
+  #overlay button{
+    background:var(--accent);
+    color:#23264a;
+    border:none;
+    font-weight:bold;
+    font-size:15px;
+    padding:10px 22px;
+    border-radius:6px;
+    cursor:pointer;
+  }
+  #overlay button:hover{background:#ffe27a;}
+</style>
+</head>
+<body>
+
+<h1>PIXEL DRIFT</h1>
+<div id="hud">
+  Coins: <span id="coinCount">0</span> / <span id="coinTotal">0</span>
+  &nbsp;|&nbsp;
+  Level: <span id="levelNum">1</span>
+  &nbsp;|&nbsp;
+  Time: <span id="timeCount">0</span>s
+</div>
+
+<canvas id="game" width="800" height="450"></canvas>
+
+<div id="hint">Arrow keys / A D to move · Space or Up to jump · R to restart</div>
+
+<div id="overlay">
+  <h2 id="overlayTitle">Level Complete!</h2>
+  <p id="overlayText"></p>
+  <button id="overlayBtn">Continue</button>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+const GRAVITY = 0.55;
+const FRICTION = 0.82;
+const MOVE_ACCEL = 0.9;
+const MAX_SPEED = 5.2;
+const JUMP_FORCE = -11.5;
+
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; if(e.code==='Space') e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// ---- Level definitions ----
+// platforms: {x,y,w,h}
+// coins: {x,y}
+// goal: {x,y,w,h}
+// spikes: {x,y,w,h}
+const levels = [
+  {
+    spawn:{x:40,y:340},
+    platforms:[
+      {x:0,y:400,w:800,h:50},
+      {x:180,y:320,w:100,h:18},
+      {x:340,y:260,w:100,h:18},
+      {x:500,y:320,w:100,h:18},
+      {x:650,y:230,w:120,h:18},
+    ],
+    coins:[{x:220,y:280},{x:380,y:220},{x:540,y:280},{x:690,y:190}],
+    spikes:[{x:300,y:388,w:40,h:12}],
+    goal:{x:740,y:160,w:36,h:60}
+  },
+  {
+    spawn:{x:40,y:340},
+    platforms:[
+      {x:0,y:400,w:240,h:50},
+      {x:320,y:400,w:120,h:50},
+      {x:520,y:400,w:280,h:50},
+      {x:150,y:300,w:80,h:16},
+      {x:280,y:230,w:80,h:16},
+      {x:420,y:170,w:80,h:16},
+      {x:560,y:230,w:80,h:16},
+      {x:680,y:300,w:90,h:16},
+    ],
+    coins:[{x:180,y:260},{x:310,y:190},{x:450,y:130},{x:590,y:190},{x:710,y:260}],
+    spikes:[{x:240,y:388,w:80,h:12},{x:440,y:388,w:80,h:12}],
+    goal:{x:740,y:240,w:36,h:60}
+  },
+  {
+    spawn:{x:40,y:340},
+    platforms:[
+      {x:0,y:400,w:150,h:50},
+      {x:650,y:400,w:150,h:50},
+      {x:120,y:330,w:70,h:14},
+      {x:230,y:280,w:70,h:14},
+      {x:340,y:230,w:70,h:14},
+      {x:450,y:280,w:70,h:14},
+      {x:560,y:330,w:70,h:14},
+      {x:300,y:140,w:200,h:14},
+    ],
+    coins:[{x:150,y:290},{x:260,y:240},{x:370,y:100},{x:480,y:240},{x:590,y:290}],
+    spikes:[{x:150,y:388,w:500,h:12}],
+    goal:{x:690,y:340,w:36,h:60}
+  }
+];
+
+let levelIndex = 0;
+let coinsCollected = 0;
+let totalCoinsThisLevel = 0;
+let startTime = 0;
+let elapsed = 0;
+let gameOver = false;
+
+const player = {
+  x:40,y:340,w:26,h:30,
+  vx:0,vy:0,
+  onGround:false,
+  alive:true
+};
+
+let platforms=[], coins=[], spikes=[], goal=null;
+
+function loadLevel(idx){
+  const lvl = levels[idx];
+  platforms = lvl.platforms;
+  coins = lvl.coins.map(c=>({...c, taken:false}));
+  spikes = lvl.spikes;
+  goal = lvl.goal;
+  player.x = lvl.spawn.x;
+  player.y = lvl.spawn.y;
+  player.vx = 0; player.vy = 0;
+  player.alive = true;
+  coinsCollected = 0;
+  totalCoinsThisLevel = coins.length;
+  document.getElementById('coinCount').textContent = '0';
+  document.getElementById('coinTotal').textContent = totalCoinsThisLevel;
+  document.getElementById('levelNum').textContent = idx+1;
+  startTime = performance.now();
+  gameOver = false;
+  hideOverlay();
+}
+
+function rectsOverlap(a,b){
+  return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
+}
+
+function resetPlayer(){
+  const lvl = levels[levelIndex];
+  player.x = lvl.spawn.x;
+  player.y = lvl.spawn.y;
+  player.vx=0; player.vy=0;
+  player.alive = true;
+}
+
+function update(){
+  if(gameOver) return;
+
+  // horizontal input
+  if(keys['ArrowLeft']||keys['KeyA']) player.vx -= MOVE_ACCEL;
+  if(keys['ArrowRight']||keys['KeyD']) player.vx += MOVE_ACCEL;
+  player.vx *= FRICTION;
+  player.vx = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, player.vx));
+
+  // jump
+  if((keys['Space']||keys['ArrowUp']||keys['KeyW']) && player.onGround){
+    player.vy = JUMP_FORCE;
+    player.onGround = false;
+  }
+
+  player.vy += GRAVITY;
+  player.x += player.vx;
+  player.y += player.vy;
+
+  player.onGround = false;
+
+  // collide with platforms (simple AABB resolve)
+  for(const p of platforms){
+    if(rectsOverlap(player,p)){
+      // landing on top
+      const prevBottom = player.y - player.vy + player.h;
+      if(player.vy > 0 && prevBottom <= p.y + 2){
+        player.y = p.y - player.h;
+        player.vy = 0;
+        player.onGround = true;
+      } else if(player.vy < 0 && (player.y - player.vy) >= p.y+p.h-2){
+        player.y = p.y + p.h;
+        player.vy = 0;
+      } else {
+        // side collision
+        if(player.vx > 0) player.x = p.x - player.w;
+        else if(player.vx < 0) player.x = p.x + p.w;
+        player.vx = 0;
+      }
+    }
+  }
+
+  // bounds
+  if(player.x < 0) player.x = 0;
+  if(player.x + player.w > W) player.x = W - player.w;
+  if(player.y > H + 60){
+    resetPlayer();
+  }
+
+  // spikes
+  for(const s of spikes){
+    if(rectsOverlap(player,s)){
+      resetPlayer();
+    }
+  }
+
+  // coins
+  for(const c of coins){
+    if(!c.taken && Math.hypot((player.x+player.w/2)-c.x, (player.y+player.h/2)-c.y) < 26){
+      c.taken = true;
+      coinsCollected++;
+      document.getElementById('coinCount').textContent = coinsCollected;
+    }
+  }
+
+  // goal
+  if(goal && rectsOverlap(player, goal)){
+    elapsed = ((performance.now()-startTime)/1000).toFixed(1);
+    winLevel();
+  }
+
+  document.getElementById('timeCount').textContent = ((performance.now()-startTime)/1000).toFixed(1);
+}
+
+function winLevel(){
+  gameOver = true;
+  const overlay = document.getElementById('overlay');
+  const title = document.getElementById('overlayTitle');
+  const text = document.getElementById('overlayText');
+  const btn = document.getElementById('overlayBtn');
+
+  if(levelIndex < levels.length - 1){
+    title.textContent = 'Level Complete!';
+    text.textContent = `Coins: ${coinsCollected}/${totalCoinsThisLevel} · Time: ${elapsed}s`;
+    btn.textContent = 'Next Level';
+    btn.onclick = () => { levelIndex++; loadLevel(levelIndex); };
+  } else {
+    title.textContent = 'You Win!';
+    text.textContent = `All levels complete. Final time: ${elapsed}s`;
+    btn.textContent = 'Play Again';
+    btn.onclick = () => { levelIndex = 0; loadLevel(levelIndex); };
+  }
+  overlay.classList.add('show');
+}
+
+function hideOverlay(){
+  document.getElementById('overlay').classList.remove('show');
+}
+
+window.addEventListener('keydown', e => {
+  if(e.code === 'KeyR'){ loadLevel(levelIndex); }
+});
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+
+  // parallax background dots
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  for(let i=0;i<40;i++){
+    const x = (i*53 + 20) % W;
+    const y = (i*97 + 30) % H;
+    ctx.fillRect(x,y,2,2);
+  }
+
+  // platforms
+  for(const p of platforms){
+    ctx.fillStyle = '#1a2347';
+    ctx.fillRect(p.x, p.y+p.h-6, p.w, 6);
+    ctx.fillStyle = '#3ddc97';
+    ctx.fillRect(p.x, p.y, p.w, p.h-6);
+  }
+
+  // spikes
+  ctx.fillStyle = '#ff6b6b';
+  for(const s of spikes){
+    const teeth = Math.floor(s.w/14);
+    for(let i=0;i<teeth;i++){
+      const tx = s.x + i*14;
+      ctx.beginPath();
+      ctx.moveTo(tx, s.y+s.h);
+      ctx.lineTo(tx+7, s.y);
+      ctx.lineTo(tx+14, s.y+s.h);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // coins
+  for(const c of coins){
+    if(c.taken) continue;
+    ctx.beginPath();
+    ctx.fillStyle = '#ffd23f';
+    ctx.arc(c.x, c.y, 9, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle = '#c79f1e';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  // goal flag
+  if(goal){
+    ctx.fillStyle = '#9b59ff';
+    ctx.fillRect(goal.x, goal.y, 6, goal.h);
+    ctx.beginPath();
+    ctx.fillStyle = '#c79bff';
+    ctx.moveTo(goal.x+6, goal.y);
+    ctx.lineTo(goal.x+34, goal.y+10);
+    ctx.lineTo(goal.x+6, goal.y+20);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // player
+  ctx.fillStyle = '#ffd23f';
+  ctx.fillRect(player.x, player.y, player.w, player.h);
+  ctx.fillStyle = '#23264a';
+  ctx.fillRect(player.x+5, player.y+8, 5, 5);
+  ctx.fillRect(player.x+player.w-10, player.y+8, 5, 5);
+}
+
+function loop(){
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+loadLevel(0);
+loop();
+</script>
+
+</body>
+</html>
